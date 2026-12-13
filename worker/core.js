@@ -1,3 +1,4 @@
+import { OPENROUTER_MODEL } from '../models.js';
 export const WORKFLOW_STEP_TIMEOUT = "30 minutes";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
 const SESSION_COOKIE = "ai_studio_session";
@@ -127,20 +128,20 @@ export function parseQwenChangesResponse(payload) {
 
 export function applyCohereTextEdits(originalContent, edits) {
   if (typeof originalContent !== "string" || !Array.isArray(edits) || !edits.length || edits.length > 20) {
-    throw new Error("North вернула некорректный массив точечных изменений.");
+    throw new Error("Muse Ember вернула некорректный массив точечных изменений.");
   }
   let content = originalContent;
   for (const edit of edits) {
     if (!edit || typeof edit.find !== "string" || !edit.find || typeof edit.replace !== "string" ||
         edit.find.length > 12000 || edit.replace.length > 20000) {
-      throw new Error("North вернула некорректную операцию find/replace.");
+      throw new Error("Muse Ember вернула некорректную операцию find/replace.");
     }
     const first = content.indexOf(edit.find);
     if (first < 0 || content.indexOf(edit.find, first + edit.find.length) >= 0) {
-      throw new Error("North patch отклонён: искомый фрагмент отсутствует или встречается несколько раз.");
+      throw new Error("Muse Ember patch отклонён: искомый фрагмент отсутствует или встречается несколько раз.");
     }
     content = content.slice(0, first) + edit.replace + content.slice(first + edit.find.length);
-    if (content.length > 250000) throw new Error("Результат North превышает лимит 250 КБ.");
+    if (content.length > 250000) throw new Error("Результат Muse Ember превышает лимит 250 КБ.");
   }
   return content;
 }
@@ -691,9 +692,82 @@ async function requireGithubSession(request, env) {
   return null;
 }
 
+// Probe exactly one configured model. Chat routing can retry or substitute another agent.
+async function diagnoseAgent(request, env) {
+  if (!hasAuthProvider(env)) return json({ error: "Авторизация не настроена." }, 503);
+  if (!hasSameOrigin(request)) return json({ error: "Недопустимый источник." }, 403);
+  if (!await isValidSession(request, env.SESSION_SECRET, env.TELEGRAM_OWNER_ID)) {
+    return json({ error: "Требуется вход владельца." }, 401);
+  }
+  const agent = (await request.json().catch(() => null))?.agent;
+  const models = {
+    ...GEMINI_AGENT_MODELS,
+    gemini: FREE_GEMINI_MODELS.has(env.GEMINI_MODEL) ? env.GEMINI_MODEL : GEMINI_AGENT_MODELS.gemini,
+    qwen: env.QWEN_MODEL || "@cf/qwen/qwen3.8-27b",
+    gemma: env.GEMMA_MODEL || "@cf/google/gemma-4-26b-a4b-it",
+    north: OPENROUTER_MODEL
+  };
+  if (typeof agent !== "string" || !Object.hasOwn(models, agent)) return json({ error: "Неизвестный агент." }, 400);
+  const model = models[agent];
+  const start = Date.now();
+  const report = (status, details = {}) => json({ agent, model, status, ms: Date.now() - start, ...details }, 200, { "cache-control": "no-store" });
+  const gemini = agent.startsWith("gemini");
+  const router = agent === "north";
+  if (!(gemini ? env.GEMINI_API_KEY : router ? env.OPENROUTER_API_KEY : env.AI)) return report("missing");
+  const [a,b] = Array.from(crypto.getRandomValues(new Uint8Array(2)), n => 10 + n % 40);
+  const prompt = "Return only the integer result of " + a + " + " + b + ".";
+  const messages = [{ role: "user", content: prompt }];
+  const controller = new AbortController();
+  async function generate() {
+    if (!gemini && !router) {
+      const data = await env.AI.run(model, { messages, max_completion_tokens: 256 });
+      return extractQwenResponseText(data);
+    }
+    const response = await fetch(gemini
+      ? "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
+      : "https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST", signal: controller.signal,
+      headers: { "content-type": "application/json", ...(gemini
+        ? { "x-goog-api-key": env.GEMINI_API_KEY }
+        : { authorization: "Bearer " + env.OPENROUTER_API_KEY }) },
+      body: JSON.stringify(gemini
+        ? { contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: 256 } }
+        : { model, messages, max_tokens: 256 })
+    });
+    if (!response.ok) throw Object.assign(new Error(), { status: response.status });
+    const data = await response.json();
+    if (data.error) throw Object.assign(new Error(), { status: data.error.code });
+    if (router && data.model && data.model !== model && data.model !== model.replace(/:free$/, "")) {
+      return null;
+    }
+    return gemini ? data.candidates?.[0]?.content?.parts?.filter(p => !p.thought).map(p => p.text).join("").trim() || ""
+      : extractCohereResponseText(data);
+  }
+  let timer;
+  try {
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => { controller.abort(); reject(new Error()); }, 30000);
+    });
+    const answer = await Promise.race([generate(), timeout]);
+    if (answer === null) return report("different");
+    if (!answer) return report("empty");
+    if (answer !== String(a + b)) return report("unexpected");
+    return report("ok", { example: a + " + " + b + " = " + answer });
+  } catch (error) {
+    const code = Number(error?.status || error?.statusCode);
+    if (controller.signal.aborted || [408,504,524].includes(code) || isWorkersAITimeoutError(error)) return report("timeout");
+    const status = code === 429 ? "limit" : [401,403].includes(code) ? "denied" : code === 404 ? "unavailable" : "failure";
+    return report(status, code >= 400 && code < 600 ? { code } : {});
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    if (url.pathname === "/api/agents/check" && request.method === "POST") return diagnoseAgent(request, env);
 
     if (url.pathname === "/api/health" && request.method === "GET") {
       return json({
@@ -1144,11 +1218,11 @@ export default {
           const result = await env.AI.run(model, { messages: [{ role: "system", content: "Ты — собеседник AI Studio. Отвечай естественно, по-русски, кратко и по существу. Не утверждай, что изменил файлы или выполнил действия в GitHub: GitHub-инструменты в этом режиме доступны только Gemini." }, ...messages], max_completion_tokens: scaledTokenBudget(intensity, 2048, 8192), temperature: 0.5 });
           reply = result?.response || result?.choices?.[0]?.message?.content || result?.choices?.[0]?.message?.reasoning_content || "";
         } else {
-          if (!env.OPENROUTER_API_KEY) return json({ error: "Cohere North Mini Code включён, но OPENROUTER_API_KEY не настроен." }, 503);
-          usedModel = "cohere/north-mini-code:free";
+          if (!env.OPENROUTER_API_KEY) return json({ error: "Meta Muse Ember 1.1 включён, но OPENROUTER_API_KEY не настроен." }, 503);
+          usedModel = OPENROUTER_MODEL;
           const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
             method: "POST", headers: { "content-type": "application/json", "authorization": "Bearer " + env.OPENROUTER_API_KEY, "http-referer": "https://ai-studio.sergey-adadd89.workers.dev", "x-title": "AI Studio" },
-            body: JSON.stringify({ model: "cohere/north-mini-code:free", max_tokens: scaledTokenBudget(intensity, 2048, 8192), messages: [{ role: "system", content: "Ты — собеседник AI Studio. Отвечай по-русски. В этом режиме инструменты GitHub доступны только Gemini. Не утверждай, что самостоятельно менял файлы или создавал PR." }, ...messages] })
+            body: JSON.stringify({ model: OPENROUTER_MODEL, max_tokens: scaledTokenBudget(intensity, 2048, 8192), messages: [{ role: "system", content: "Ты — собеседник AI Studio. Отвечай по-русски. В этом режиме инструменты GitHub доступны только Gemini. Не утверждай, что самостоятельно менял файлы или создавал PR." }, ...messages] })
           });
           if (!response.ok) throw new Error("OpenRouter вернул HTTP " + response.status);
           const payload = await response.json();
@@ -1243,19 +1317,19 @@ export default {
               method: "POST",
               headers: { "content-type": "application/json", "authorization": "Bearer " + env.OPENROUTER_API_KEY, "http-referer": "https://ai-studio.sergey-adadd89.workers.dev", "x-title": "AI Studio" },
               body: JSON.stringify({
-                model: "cohere/north-mini-code:free", max_tokens: 320, temperature: 0.2,
+                model: OPENROUTER_MODEL, max_tokens: 320, temperature: 0.2,
                 messages: [
-                  { role: "system", content: "Ты — независимый эксперт Cohere North в команде AI Studio. " + teamPrompt },
+                  { role: "system", content: "Ты — независимый эксперт Muse Ember в команде AI Studio. " + teamPrompt },
                   { role: "user", content: "Проведи независимую проверку." }
                 ]
               }),
               signal: AbortSignal.timeout(8000)
             });
-            if (!response.ok) throw new Error("North HTTP " + response.status);
+            if (!response.ok) throw new Error("Muse Ember HTTP " + response.status);
             const payload = await response.json();
             const note = payload?.choices?.[0]?.message?.content || "";
-            if (note.trim()) consultations.push({ agent: "Cohere North", key: "north", note: note.trim() });
-          })(), "Cohere North"));
+            if (note.trim()) consultations.push({ agent: "Muse Ember", key: "north", note: note.trim() });
+          })(), "Muse Ember"));
         }
         if (consultTasks.length) {
           await Promise.allSettled(consultTasks);
@@ -1265,7 +1339,7 @@ export default {
         }
 
         const actualGeminiKey = Object.keys(GEMINI_AGENT_MODELS).find(key => GEMINI_AGENT_MODELS[key] === usedModel);
-        const agentLabel = actualGeminiKey ? GEMINI_AGENT_LABELS[actualGeminiKey] : (agent === "qwen" ? "Qwen" : agent === "gemma" ? "Gemma" : "Cohere North");
+        const agentLabel = actualGeminiKey ? GEMINI_AGENT_LABELS[actualGeminiKey] : (agent === "qwen" ? "Qwen" : agent === "gemma" ? "Gemma" : "Muse Ember");
         const agentsUsed = [...new Set([agent, ...consultations.map(item => item.key)])];
         return json({ ok: true, reply: reply.trim(), agent, agentLabel, model: usedModel, agentsUsed, teamMode: needsTeamConsultation ? "collaborative" : "lead_only", github: githubState.pullRequest, filesChanged: [...githubState.writtenFiles], usage: { requests: 1 + consultationRequests, neurons: null }, consultationFailures: consultTasks.length - consultations.length });
       } catch (error) {
@@ -1298,7 +1372,7 @@ export default {
                   method: "POST",
                   headers: { "content-type": "application/json", "authorization": "Bearer " + env.OPENROUTER_API_KEY, "http-referer": "https://ai-studio.sergey-adadd89.workers.dev", "x-title": "AI Studio" },
                   body: JSON.stringify({
-                    model: "cohere/north-mini-code:free",
+                    model: OPENROUTER_MODEL,
                     max_tokens: scaledTokenBudget(intensity, 512, 2048),
                     messages: [
                       { role: "system", content: "Ты — резервный ИИ-агент AI Studio. Основной Gemini временно недоступен. Ответь по-русски, быстро и по существу. Не утверждай, что менял файлы или выполнял действия в GitHub." },
@@ -1306,12 +1380,12 @@ export default {
                     ]
                   })
                 });
-                if (!response.ok) throw new Error("OpenRouter North HTTP " + response.status);
+                if (!response.ok) throw new Error("OpenRouter Muse Ember HTTP " + response.status);
                 const payload = await response.json();
                 fallbackReply = payload?.choices?.[0]?.message?.content || "";
               }
               if (!fallbackReply.trim()) throw new Error("Резервный агент вернул пустой ответ.");
-              const fallbackLabel = provider === "qwen" ? "Qwen (резерв)" : provider === "gemma" ? "Gemma (резерв)" : "Cohere North (резерв)";
+              const fallbackLabel = provider === "qwen" ? "Qwen (резерв)" : provider === "gemma" ? "Gemma (резерв)" : "Muse Ember (резерв)";
               return json({ ok: true, reply: fallbackReply.trim(), agent: provider, agentLabel: fallbackLabel, agentsUsed: [agent, provider], fallbackUsed: true, fallbackReason: error?.message || "Gemini недоступен", github: null, filesChanged: [], usage: { requests: 2, neurons: null } });
             } catch (fallbackError) {
               // Continue to the next enabled provider.
@@ -1375,10 +1449,10 @@ export default {
       };
       if (!task) return json({ error: "Опишите задачу." }, 400);
       if (teamSettings.mode === "chat") return json({ error: "Для режима общения используйте отдельный маршрут /api/chat." }, 400);
-      if (!teamSettings.agents.qwen && !teamSettings.agents.north) return json({ error: "Включите Qwen или Cohere North Mini Code — нужен хотя бы один разработчик." }, 400);
+      if (!teamSettings.agents.qwen && !teamSettings.agents.north) return json({ error: "Включите Qwen или Meta Muse Ember 1.1 — нужен хотя бы один разработчик." }, 400);
       if ((teamSettings.agents.gemini || teamSettings.agents.gemini38 || teamSettings.agents.gemini36 || teamSettings.agents.geminiLite || teamSettings.agents.gemini31Lite) && !env.GEMINI_API_KEY) return json({ error: "Gemini включён, но GEMINI_API_KEY не настроен." }, 503);
       if ((teamSettings.agents.qwen || (teamSettings.agents.gemma && teamSettings.intensity >= 50)) && !env.AI) return json({ error: "Для включённых Qwen/Gemma требуется Cloudflare Workers AI." }, 503);
-      if (teamSettings.agents.north && !env.OPENROUTER_API_KEY) return json({ error: "Cohere North Mini Code включён, но OPENROUTER_API_KEY ещё не добавлен в секреты Cloudflare." }, 503);
+      if (teamSettings.agents.north && !env.OPENROUTER_API_KEY) return json({ error: "Meta Muse Ember 1.1 включён, но OPENROUTER_API_KEY ещё не добавлен в секреты Cloudflare." }, 503);
       if (task.length > 6000) return json({ error: "Задача слишком длинная. Максимум — 6000 символов." }, 413);
 
       const usage = { requests: 0, neurons: null, agents: [], agentResults: [] };
@@ -1534,7 +1608,7 @@ function parseJsonObject(value) {
         const repoFiles = (tree.tree || []).filter(item => item.type === "blob").map(item => item.path).slice(0, 120);
         const assignableRepoFiles = repoFiles.filter(isDeveloperWritablePath);
         if (!assignableRepoFiles.length) throw new Error("В репозитории не найдено файлов, доступных разработчикам для изменения.");
-        const backendTask = /worker|api|сервер|backend|бекенд|авторизац|github|cloudflare|endpoint|маршрут|cohere|north|парсер|парсинг/i.test(task);
+        const backendTask = /worker|api|сервер|backend|бекенд|авторизац|github|cloudflare|endpoint|маршрут|muse ember|cohere|north|парсер|парсинг/i.test(task);
         const frontendTask = /интерфейс|компонент|страниц|кнопк|дизайн|стил|верстк|react|jsx|css|frontend|фронтенд|teamstatus/i.test(task);
         const contextPaths = backendTask
           ? ["worker/core.js", "worker/workflow.js", "worker/index.js", "worker/index.test.js", "src/App.jsx"]
@@ -1559,7 +1633,7 @@ function parseJsonObject(value) {
         const planResult = teamSettings.agents.gemini ? await callGemini(
           "Ты — руководитель команды разработки AI Studio. Проанализируй задачу и составь конкретный исполнимый план для изменения текущего репозитория AI Studio. " +
           "Верни только JSON: {\"summary\":\"...\",\"steps\":[\"...\"],\"acceptanceCriteria\":[\"...\"],\"risks\":[\"...\"],\"questions\":[],\"assignments\":[{\"agent\":\"qwen|north\",\"task\":\"отдельное ТЗ\",\"allowedPaths\":[\"src/...\"]}]}. " +
-          "Qwen — основной разработчик, когда включён. Cohere North в этом случае НЕ получает задание на реализацию: он выступает независимым ревьюером после изменений Qwen. Если Qwen выключен, Cohere North становится единственным разработчиком. Назначай реализацию только одному агенту. " +
+          "Qwen — основной разработчик, когда включён. Muse Ember в этом случае НЕ получает задание на реализацию: он выступает независимым ревьюером после изменений Qwen. Если Qwen выключен, Muse Ember становится единственным разработчиком. Назначай реализацию только одному агенту. " +
           "Каждая подзадача должна иметь конкретную цель и allowedPaths — точный список файлов, которые разрешено менять. Не назначай Gemma разработчиком: она выполняет независимое ревью. " +
           "Не допускай пересечения allowedPaths между исполнителями. allowedPaths должны содержать только точные пути существующих файлов из дерева ниже; не выдумывай пути и не используй каталоги. " +
           "Доступные для изменения файлы (выбирай только точные пути из списка, максимум 6 на исполнителя; README.md, package.json, lock-файлы и конфигурация не разрешены):\n" + assignableRepoFiles.join("\n") +
@@ -1579,7 +1653,7 @@ function parseJsonObject(value) {
           }, 502);
         }
 
-        // Only one implementation owner: North reviews Qwen's work instead of competing as a second developer.
+        // Only one implementation owner: Muse Ember reviews Qwen's work instead of competing as a second developer.
         const availableDevelopers = [teamSettings.agents.qwen ? "qwen" : "north"];
         const fallbackPaths = contextPaths.filter(path => repoFiles.includes(path)).slice(0, 6);
         let assignments;
@@ -1669,7 +1743,7 @@ function parseJsonObject(value) {
           async function requestNorth(instruction) {
             usage.requests++;
             return fetch(endpoint, { method:"POST", headers, body:JSON.stringify({
-              model:"cohere/north-mini-code:free", temperature:0.1, max_tokens:scaledTokenBudget(intensity,1800,4096), response_format:{type:"json_object"},
+              model:OPENROUTER_MODEL, temperature:0.1, max_tokens:scaledTokenBudget(intensity,1800,4096), response_format:{type:"json_object"},
               messages:[
                 {role:"system",content:"Ты — основной разработчик команды AI Studio. Верни строго один валидный JSON-объект без обратных слешей перед кавычками вне JSON-строк и без Markdown. Схема: {\"summary\":\"краткое описание\",\"changes\":[{\"path\":\"src/styles.css\",\"reason\":\"причина\",\"edits\":[{\"find\":\"точный уникальный фрагмент исходного файла\",\"replace\":\"новый фрагмент\"}]}]}. Каждый change содержит path, reason и ровно один вариант: content (полное содержимое небольшого файла) или edits (массив точечных замен). Если изменений действительно не требуется, верни changes: []. Не добавляй текст вне JSON. Изменяй только разрешённые пути из задания, не трогай конфигурацию, package-файлы, секреты или README. Максимум 6 файлов."},
                 {role:"user",content:instruction}
@@ -1677,19 +1751,19 @@ function parseJsonObject(value) {
             })});
           }
           let response=await requestNorth(userInstruction+"\n\nВерни только JSON-объект. Для CSS/больших файлов НЕ переписывай весь файл: верни changes с точечными edits:[{find,replace}], где find — короткий точный уникальный фрагмент из переданного контекста, replace — его замена. Для небольших файлов можно вернуть полное content. Никакого текста вне JSON.");
-          if(!response.ok){const err=await response.text();const failure=new Error("OpenRouter North Mini Code: HTTP "+response.status+" — "+err.slice(0,300));failure.status=response.status;throw failure;}
+          if(!response.ok){const err=await response.text();const failure=new Error("OpenRouter Meta Muse Ember 1.1: HTTP "+response.status+" — "+err.slice(0,300));failure.status=response.status;throw failure;}
           let payload=await response.json();
           let parsed=parseCohereChangesResponse(payload);
           if(!parsed){
             const raw=extractCohereResponseText(payload);
             const diagnostic=raw.replace(/\s+/g," ").slice(0,350)||"пустой ответ";
             response=await requestNorth(userInstruction+"\n\nФОРМАТНЫЙ ПОВТОР: верни валидный JSON без обратных слешей перед кавычками вне строк. Пример структуры: "+JSON.stringify({summary:"Краткое описание",changes:[{path:"src/styles.css",reason:"Причина",edits:[{find:"точный фрагмент исходного файла",replace:"новый фрагмент"}]}]})+". Для больших файлов обязательно edits, не полное содержимое. Если изменений не требуется, верни changes: []. Только JSON, без объяснений.");
-            if(!response.ok){const err=await response.text();const failure=new Error("OpenRouter North Mini Code: HTTP "+response.status+" при исправлении формата — "+err.slice(0,300));failure.status=response.status;throw failure;}
+            if(!response.ok){const err=await response.text();const failure=new Error("OpenRouter Meta Muse Ember 1.1: HTTP "+response.status+" при исправлении формата — "+err.slice(0,300));failure.status=response.status;throw failure;}
             payload=await response.json();
             parsed=parseCohereChangesResponse(payload);
             if(!parsed){
               const retryRaw=extractCohereResponseText(payload).replace(/\s+/g," ").slice(0,1200)||"пустой ответ";
-              // A prose-only retry is not actionable. Give North one final, schema-focused
+              // A prose-only retry is not actionable. Give Muse Ember one final, schema-focused
               // attempt and include both rejected outputs so it can correct the format.
               response=await requestNorth(
                 "ПОСЛЕДНЯЯ ПОПЫТКА: предыдущие ответы не подходят, потому что содержат обычный текст вместо JSON. " +
@@ -1703,32 +1777,32 @@ function parseJsonObject(value) {
                 "\n\nВторой отклонённый ответ: "+retryRaw+
                 "\n\nКонтекст и задание:\n"+userInstruction
               );
-              if(!response.ok){const err=await response.text();const failure=new Error("OpenRouter North Mini Code: HTTP "+response.status+" при последней попытке формата — "+err.slice(0,300));failure.status=response.status;throw failure;}
+              if(!response.ok){const err=await response.text();const failure=new Error("OpenRouter Meta Muse Ember 1.1: HTTP "+response.status+" при последней попытке формата — "+err.slice(0,300));failure.status=response.status;throw failure;}
               payload=await response.json();
               parsed=parseCohereChangesResponse(payload);
               if(!parsed){
                 const finalRaw=extractCohereResponseText(payload).replace(/\\s+/g," ").slice(0,500)||"пустой ответ";
-                throw new Error("Cohere North Mini Code трижды вернула ответ без JSON-массива changes. Последний ответ: "+finalRaw);
+                throw new Error("Meta Muse Ember 1.1 трижды вернула ответ без JSON-массива changes. Последний ответ: "+finalRaw);
               }
             }
           }
-          if(parsed.changes.length>6)throw new Error("North предложила изменить больше 6 файлов.");
+          if(parsed.changes.length>6)throw new Error("Muse Ember предложила изменить больше 6 файлов.");
           for(const change of parsed.changes){
-            if(!change||typeof change.path!=="string"||(Array.isArray(assignment.allowedPaths)&&assignment.allowedPaths.length&&!assignment.allowedPaths.includes(change.path))||!validRepoPath(change.path)||!(change.path==="index.html"||change.path.startsWith("src/")||change.path.startsWith("public/")||change.path.startsWith("worker/"))||change.path.split("/").some(part=>part.startsWith("."))||change.path.includes("node_modules")||change.path.includes("dist/"))throw new Error("North вернула недопустимое изменение файла.");
+            if(!change||typeof change.path!=="string"||(Array.isArray(assignment.allowedPaths)&&assignment.allowedPaths.length&&!assignment.allowedPaths.includes(change.path))||!validRepoPath(change.path)||!(change.path==="index.html"||change.path.startsWith("src/")||change.path.startsWith("public/")||change.path.startsWith("worker/"))||change.path.split("/").some(part=>part.startsWith("."))||change.path.includes("node_modules")||change.path.includes("dist/"))throw new Error("Muse Ember вернула недопустимое изменение файла.");
             if(typeof change.content!=="string"&&Array.isArray(change.edits)){
               const source=await githubRequest(env,"/repos/"+GITHUB_REPO+"/contents/"+change.path.split("/").map(encodeURIComponent).join("/")+"?ref=main");
-              if(typeof source.content!=="string")throw new Error("Не удалось загрузить исходный файл для patch North: "+change.path);
+              if(typeof source.content!=="string")throw new Error("Не удалось загрузить исходный файл для patch Muse Ember: "+change.path);
               const binary=atob(source.content.replace(/\s/g,""));
               const bytes=Uint8Array.from(binary,char=>char.charCodeAt(0));
               const original=new TextDecoder("utf-8",{fatal:false}).decode(bytes);
               change.content=applyCohereTextEdits(original,change.edits);
               delete change.edits;
             }
-            if(typeof change.content!=="string"||change.content.length>250000)throw new Error("North должна вернуть content или корректный массив edits для файла: "+change.path);
+            if(typeof change.content!=="string"||change.content.length>250000)throw new Error("Muse Ember должна вернуть content или корректный массив edits для файла: "+change.path);
           }
           const rawResponse = extractCohereResponseText(payload);
           if (!usage.agents.includes("north")) usage.agents.push("north");
-          usage.agentResults.push({ agent: "north", status: "success", model: "cohere/north-mini-code:free", transport: "OpenRouter HTTP API", providerStatus: "success", upstreamStatus: response.status, filesReceived: contextFiles.map(file => file.path), filesReceivedCount: contextFiles.length, rawResponse: rawResponse.slice(0, 12000), parsed: { summary: parsed.summary || "", changes: parsed.changes } });
+          usage.agentResults.push({ agent: "north", status: "success", model: OPENROUTER_MODEL, transport: "OpenRouter HTTP API", providerStatus: "success", upstreamStatus: response.status, filesReceived: contextFiles.map(file => file.path), filesReceivedCount: contextFiles.length, rawResponse: rawResponse.slice(0, 12000), parsed: { summary: parsed.summary || "", changes: parsed.changes } });
           return parsed;
         }
         async function executeAssignedImplementation(assignment, feedback = "") {
@@ -1753,8 +1827,8 @@ function parseJsonObject(value) {
             diagnostic.fallbackReason = qwenFallbackReason;
             usage.agentResults.push(diagnostic);
             const progressMessage = formatFallback
-              ? "Qwen дважды вернул некорректный JSON — задача передана резервному агенту North"
-              : "Qwen не ответил — задача передана резервному агенту North";
+              ? "Qwen дважды вернул некорректный JSON — задача передана резервному агенту Muse Ember"
+              : "Qwen не ответил — задача передана резервному агенту Muse Ember";
             await publishTaskProgress("qwen_fallback", progressMessage, {
               qwen: formatFallback ? "Некорректный JSON · резерв включён" : "Тайм-аут · резерв включён",
               north: "Резервная разработка"
@@ -1781,7 +1855,7 @@ function parseJsonObject(value) {
             task: assignment.task, allowedPaths: assignment.allowedPaths, summary: result.summary || "", changes: result.changes };
         }));
         await publishTaskProgress("development_complete", "Разработчики передали результаты", {
-          qwen: teamSettings.agents.qwen ? (qwenFallbackUsed ? (qwenFallbackReason === "invalid_json" ? "Некорректный JSON · передал задачу North" : "Тайм-аут · передал задачу North") : "Завершил разработку") : "Отключён",
+          qwen: teamSettings.agents.qwen ? (qwenFallbackUsed ? (qwenFallbackReason === "invalid_json" ? "Некорректный JSON · передал задачу Muse Ember" : "Тайм-аут · передал задачу Muse Ember") : "Завершил разработку") : "Отключён",
           north: teamSettings.agents.north ? (qwenFallbackUsed || !teamSettings.agents.qwen ? "Завершил резервную разработку" : "Ожидает независимого ревью") : "Отключён"
         });
         const mergedChanges = [];
@@ -1798,7 +1872,7 @@ function parseJsonObject(value) {
         if (!implementation.changes.length) {
           await publishTaskProgress("complete", "Задача завершена · изменения файлов не потребовались", {
             gemini: teamSettings.agents.gemini ? "Завершил" : "Пропущен",
-            qwen: teamSettings.agents.qwen ? (qwenFallbackUsed ? (qwenFallbackReason === "invalid_json" ? "Некорректный JSON · резерв North" : "Тайм-аут · резерв North") : "Завершил") : "Отключён",
+            qwen: teamSettings.agents.qwen ? (qwenFallbackUsed ? (qwenFallbackReason === "invalid_json" ? "Некорректный JSON · резерв Muse Ember" : "Тайм-аут · резерв Muse Ember") : "Завершил") : "Отключён",
             north: teamSettings.agents.north ? (qwenFallbackUsed || !teamSettings.agents.qwen ? "Резервная разработка завершена" : "Проверка не потребовалась") : "Отключён"
           });
           return json({ ok: true, task, plan, summary: implementation.summary || plan.summary,
@@ -1855,14 +1929,14 @@ function parseJsonObject(value) {
           const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
             method: "POST",
             headers: { "content-type": "application/json", "authorization": "Bearer " + env.OPENROUTER_API_KEY, "http-referer": "https://ai-studio.sergey-adadd89.workers.dev", "x-title": "AI Studio" },
-            body: JSON.stringify({ model: "cohere/north-mini-code:free", temperature: 0.1, max_tokens: scaledTokenBudget(intensity, 800, 1600),
+            body: JSON.stringify({ model: OPENROUTER_MODEL, temperature: 0.1, max_tokens: scaledTokenBudget(intensity, 800, 1600),
               messages: [
                 { role: "system", content: 'Ты — независимый ревьюер AI Studio. Проверь изменения на соответствие задаче, ошибки, безопасность и возможные регрессии. Верни только JSON: {"approved":true,"summary":"...","issues":["..."]}. Не утверждай, что запускал тесты.' },
                 { role: "user", content: reviewInput }
               ] })
           });
           if (!response.ok) {
-            const failure = new Error("OpenRouter North review вернул HTTP " + response.status);
+            const failure = new Error("OpenRouter Muse Ember review вернул HTTP " + response.status);
             failure.status = response.status;
             throw failure;
           }
@@ -1870,14 +1944,14 @@ function parseJsonObject(value) {
           const rawResponse = modelText(payload);
           const parsed = parseJsonObject(rawResponse);
           if (!parsed || typeof parsed.approved !== "boolean" || !Array.isArray(parsed.issues)) {
-            const failure = new Error("North Mini Code вернула отзыв не в ожидаемом JSON-формате.");
+            const failure = new Error("Meta Muse Ember 1.1 вернула отзыв не в ожидаемом JSON-формате.");
             failure.status = response.status;
             failure.rawResponse = rawResponse;
             throw failure;
           }
           if (!usage.agents.includes("north")) usage.agents.push("north");
           usage.agentResults.push({
-            agent: "north", status: "success", model: "cohere/north-mini-code:free",
+            agent: "north", status: "success", model: OPENROUTER_MODEL,
             transport: "OpenRouter HTTP API", providerStatus: "success", upstreamStatus: response.status,
             filesReceived: contextFiles.map(file => file.path), filesReceivedCount: contextFiles.length,
             rawResponse: rawResponse.slice(0, 12000),
@@ -1898,11 +1972,11 @@ function parseJsonObject(value) {
           const outcomes = await Promise.all(reviewTasks);
           const reviews = outcomes.filter(item => item.result);
           const reviewFailures = outcomes.filter(item => item.error);
-          const label = item => item.agent === "north" ? "North" : item.agent === "gemma" ? "Gemma" : GEMINI_AGENT_LABELS[item.agent] || item.agent;
+          const label = item => item.agent === "north" ? "Muse Ember" : item.agent === "gemma" ? "Gemma" : GEMINI_AGENT_LABELS[item.agent] || item.agent;
           for (const failure of reviewFailures) {
             usage.agentResults.push(createAgentFailureDiagnostic({
               agent: failure.agent,
-              model: failure.agent === "north" ? "cohere/north-mini-code:free" : failure.agent === "gemma" ? gemmaModel : GEMINI_AGENT_MODELS[failure.agent],
+              model: failure.agent === "north" ? OPENROUTER_MODEL : failure.agent === "gemma" ? gemmaModel : GEMINI_AGENT_MODELS[failure.agent],
               filesReceived: contextFiles.map(file => file.path),
               error: failure.error,
               upstreamStatus: failure.error?.status
@@ -1967,7 +2041,7 @@ function parseJsonObject(value) {
 
         executionStage = "github_save";
         await publishTaskProgress("github_save", "Сохранение проверенных изменений в GitHub", {
-          qwen: teamSettings.agents.qwen ? (qwenFallbackUsed ? (qwenFallbackReason === "invalid_json" ? "Некорректный JSON · резерв North" : "Тайм-аут · резерв North") : "Результат принят") : "Отключён",
+          qwen: teamSettings.agents.qwen ? (qwenFallbackUsed ? (qwenFallbackReason === "invalid_json" ? "Некорректный JSON · резерв Muse Ember" : "Тайм-аут · резерв Muse Ember") : "Результат принят") : "Отключён",
           north: teamSettings.agents.north ? "Результат принят" : "Отключён"
         });
         const branch = "ai-studio/task-" + Date.now().toString(36);
@@ -2010,7 +2084,7 @@ function parseJsonObject(value) {
         } catch (prError) { pullRequestError = prError?.message || "Не удалось открыть Pull Request."; }
         await publishTaskProgress("complete", "Задача завершена · результаты сохранены", {
           gemini: teamSettings.agents.gemini ? "Завершил" : "Пропущен",
-          qwen: teamSettings.agents.qwen ? (qwenFallbackUsed ? (qwenFallbackReason === "invalid_json" ? "Некорректный JSON · резерв North" : "Тайм-аут · резерв North") : "Завершил") : "Отключён",
+          qwen: teamSettings.agents.qwen ? (qwenFallbackUsed ? (qwenFallbackReason === "invalid_json" ? "Некорректный JSON · резерв Muse Ember" : "Тайм-аут · резерв Muse Ember") : "Завершил") : "Отключён",
           north: teamSettings.agents.north ? (qwenFallbackUsed || !teamSettings.agents.qwen ? "Завершил резервную разработку" : (review.reviewFailures?.some(item => item.agent === "north") ? "Ошибка ревью" : "Завершил проверку")) : "Отключён"
         });
         return json({ ok: true, task, plan, delegation, pullRequest, pullRequestError, summary: implementation.summary || plan.summary,
@@ -2019,7 +2093,7 @@ function parseJsonObject(value) {
           usage: { requests: usage.requests, neurons: null, agentResults: usage.agentResults },
           reviewers: review.reviewers || [],
           fallback: qwenFallbackUsed ? { from: "qwen", to: "north", reason: qwenFallbackReason === "invalid_json" ? "Qwen returned invalid JSON twice (missing changes array)" : "Cloudflare Workers AI timeout (3046)" } : null,
-          qwenReview: qwenFallbackUsed ? (qwenFallbackReason === "invalid_json" ? "Qwen дважды вернул некорректный JSON; реализацию выполнила Cohere North Mini Code." : "Qwen завершился тайм-аутом; реализацию выполнила Cohere North Mini Code.") : teamSettings.agents.qwen ? "Изменения подготовлены Qwen." : "Изменения подготовлены Cohere North Mini Code.",
+          qwenReview: qwenFallbackUsed ? (qwenFallbackReason === "invalid_json" ? "Qwen дважды вернул некорректный JSON; реализацию выполнила Meta Muse Ember 1.1." : "Qwen завершился тайм-аутом; реализацию выполнила Meta Muse Ember 1.1.") : teamSettings.agents.qwen ? "Изменения подготовлены Qwen." : "Изменения подготовлены Meta Muse Ember 1.1.",
           gemmaReview: deepReview ? (review.summary || (review.issues.length ? review.issues.join("\n") : "Изменения одобрены.")) : "Ревью пропущено согласно интенсивности.",
           reviewIssues: review.issues, northReview: review.northReview, repairAttempted });
       } catch (error) {
@@ -2029,7 +2103,7 @@ function parseJsonObject(value) {
         if (failedAgent) {
           usage.agentResults.push(createAgentFailureDiagnostic({
             agent: failedAgent,
-            model: failedAgent === "qwen" ? qwenModel : "cohere/north-mini-code:free",
+            model: failedAgent === "qwen" ? qwenModel : OPENROUTER_MODEL,
             filesReceived: contextFiles.map(file => file.path),
             error,
             upstreamStatus: error?.status
@@ -2050,9 +2124,9 @@ function parseJsonObject(value) {
             github_context: "Чтение контекста GitHub",
             qwen_implementation: "Разработка Qwen",
             qwen_repair: "Исправление Qwen",
-            north_implementation: "Разработка Cohere North Mini Code",
-            north_repair: "Исправление Cohere North Mini Code",
-            north_review: "Проверка Cohere North Mini Code",
+            north_implementation: "Разработка Meta Muse Ember 1.1",
+            north_repair: "Исправление Meta Muse Ember 1.1",
+            north_review: "Проверка Meta Muse Ember 1.1",
             gemma_review: "Проверка Gemma",
             github_save: "Сохранение изменений в GitHub"
           })[executionStage] || executionStage,

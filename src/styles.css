@@ -965,3 +965,30 @@ button,input,textarea,select { font-family: 'Inter', sans-serif; }
 
 /* Clear role labels in the team settings list. */
 .agent-role-setting{color:#a8a3c8!important;font-size:9px!important;line-height:1.4;white-space:normal}
+
+.studio-help {
+  width: min(460px, 92vw);
+  max-height: 85dvh;
+  margin: auto;
+  padding: 24px;
+  color: #eef0ff;
+  background: #141622;
+  border: 1px solid #393d57;
+  border-radius: 18px;
+  white-space: normal;
+}
+.studio-help::backdrop { background: rgb(3 5 12 / 75%); }
+.studio-help h2 { margin: 0; font-size: 19px; }
+.studio-help p { margin: 16px 0; color: #c5c9df; font-size: 14px; line-height: 1.55; }
+.studio-help form { display: flex; justify-content: flex-end; }
+
+.agent-check-controls { margin: 16px 0; }
+.agent-check { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 5px; font-size: 12px; color: #a7aec4; }
+.agent-check button { background: #232940; border: 1px solid #414a70; border-radius: 8px; padding: 6px 10px; color: #d3dcff; }
+.agent-check button:hover:not(:disabled) { background: #343f63; }
+.agent-check button:disabled, .agent-check-controls button:disabled { opacity: .6; cursor: wait; }
+.agent-check [role=status] { overflow-wrap: anywhere; min-width: 0; }
+.agent-check [data-check] { color: #ffb79d; }
+.agent-check [data-check=ok] { color: #69e3b2; }
+.agent-check [data-check=queued], .agent-check [data-check=running] { color: #a9c5ff; }
+.agent-check small { display: block; white-space: normal; }

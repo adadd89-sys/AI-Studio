@@ -89,7 +89,7 @@ describe("Workers AI timeout recovery", () => {
     assert.equal(isWorkersAITimeoutError(new Error("AiError: Request timeout")), true);
     assert.equal(isWorkersAITimeoutError(new Error("Invalid model")), false);
   });
-  it("uses North as a fallback only for Qwen timeouts when North is enabled and configured", () => {
+  it("uses Muse Ember as a fallback only for Qwen timeouts when Muse Ember is enabled and configured", () => {
     const timeout = Object.assign(new Error("Request timeout"), { code: 3046 });
     const ordinary = new Error("Invalid request");
     assert.equal(shouldFallbackQwenToNorth(timeout, { northEnabled: true, apiKeyAvailable: true }), true);
@@ -98,7 +98,7 @@ describe("Workers AI timeout recovery", () => {
     assert.equal(shouldFallbackQwenToNorth(ordinary, { northEnabled: true, apiKeyAvailable: true }), false);
   });
 
-  it("uses North as a fallback after Qwen returns malformed JSON twice, only when North is enabled and configured", () => {
+  it("uses Muse Ember as a fallback after Qwen returns malformed JSON twice, only when Muse Ember is enabled and configured", () => {
     const invalidJson = Object.assign(new Error("Qwen дважды вернул ответ без JSON-массива changes."), { code: "QWEN_INVALID_JSON" });
     const ordinary = new Error("Invalid request");
     assert.equal(shouldFallbackQwenFormatToNorth(invalidJson, { northEnabled: true, apiKeyAvailable: true }), true);
@@ -170,7 +170,7 @@ describe("Qwen response normalization", () => {
   });
 });
 
-describe("Cohere North patch application", () => {
+describe("Muse Ember patch application", () => {
   it("applies exact unique edits to a large source file", () => {
     const source = ".agent-card{padding:12px;background:#111}";
     const result = applyCohereTextEdits(source, [{ find: "padding:12px", replace: "padding:16px" }]);
@@ -185,8 +185,8 @@ describe("Cohere North patch application", () => {
   });
 });
 
-describe("Cohere North response normalization", () => {
-  it("does not mistake North reasoning fields for the final implementation response", () => {
+describe("Muse Ember response normalization", () => {
+  it("does not mistake Muse Ember reasoning fields for the final implementation response", () => {
     const p = { choices: [{ message: { content: null, reasoning: '{"changes":[{"path":"src/App.jsx","content":"not-final"}]}' } }] };
     assert.equal(extractCohereResponseText(p), "");
     assert.equal(parseCohereChangesResponse(p), null);
@@ -240,7 +240,7 @@ describe("Gemini developer delegation", () => {
     );
   });
 
-  it("preserves distinct scoped assignments for Qwen and North", () => {
+  it("preserves distinct scoped assignments for Qwen and Muse Ember", () => {
     const assignments = normalizeAgentAssignments([
       { agent: "qwen", task: "Implement backend", allowedPaths: ["worker/core.js"] },
       { agent: "north", task: "Implement UI", allowedPaths: ["src/App.jsx"] }
@@ -939,14 +939,14 @@ describe("AI Studio Worker", () => {
   });
 
 
-  it("routes lightweight chat to Cohere North Mini Code when it is the enabled agent", async () => {
+  it("routes lightweight chat to Meta Muse Ember 1.1 when it is the enabled agent", async () => {
     const cookie = await getSessionCookie();
     const originalFetch = globalThis.fetch;
     let sentModel = "";
     globalThis.fetch = async (url, options) => {
       assert.match(String(url), /openrouter\.ai\/api\/v1\/chat\/completions/);
       sentModel = JSON.parse(options.body).model;
-      return new Response(JSON.stringify({ choices: [{ message: { content: "Привет! Я North." } }] }), {
+      return new Response(JSON.stringify({ choices: [{ message: { content: "Привет! Я Muse Ember." } }] }), {
         status: 200, headers: { "content-type": "application/json" }
       });
     };
@@ -959,8 +959,9 @@ describe("AI Studio Worker", () => {
       assert.equal(response.status, 200);
       const result = await response.json();
       assert.equal(result.agent, "north");
-      assert.equal(result.reply, "Привет! Я North.");
-      assert.equal(sentModel, "cohere/north-mini-code:free");
+      assert.equal(result.reply, "Привет! Я Muse Ember.");
+      assert.equal(result.agentLabel, "Muse Ember");
+      assert.equal(sentModel, "meta/muse-ember-1.1:free");
     } finally { globalThis.fetch = originalFetch; }
   });
 
@@ -988,7 +989,7 @@ describe("AI Studio Worker", () => {
     assert.match((await response.json()).error, /Опишите задачу/);
   });
 
-  it("allows North-only execution without the Cloudflare AI binding", async () => {
+  it("allows Muse Ember-only execution without the Cloudflare AI binding", async () => {
     const cookie = await getSessionCookie();
     const response = await worker.fetch(new Request("https://studio.test/api/execute", {
       method: "POST",
@@ -1032,7 +1033,7 @@ describe("AI Studio Worker", () => {
     assert.match((await response.json()).error, /Workers AI/);
   });
 
-  it("coordinates Gemini and Qwen implementation with independent North and Gemma review", async () => {
+  it("coordinates Gemini and Qwen implementation with independent Muse Ember and Gemma review", async () => {
     const originalFetch = globalThis.fetch;
     const cookie = await getSessionCookie();
     const writes = [];
@@ -1093,8 +1094,8 @@ describe("AI Studio Worker", () => {
         const payload = JSON.parse(options.body);
         const system = payload.messages?.[0]?.content || "";
         const result = system.includes("основной разработчик")
-          ? (assert.deepEqual(payload.response_format, { type: "json_object" }), { summary: "North подготовил стили", changes: [{ path: "src/theme.css", edits: [{ find: ".settings { display: block; }", replace: ".settings { display: grid; }" }], reason: "Стили настроек" }] })
-          : { approved: true, summary: "North проверил изменения.", issues: [] };
+          ? (assert.deepEqual(payload.response_format, { type: "json_object" }), { summary: "Muse Ember подготовил стили", changes: [{ path: "src/theme.css", edits: [{ find: ".settings { display: block; }", replace: ".settings { display: grid; }" }], reason: "Стили настроек" }] })
+          : { approved: true, summary: "Muse Ember проверил изменения.", issues: [] };
         return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(result) } }] }), { status: 200, headers: { "content-type": "application/json" } });
       }
       if (target.includes("/contents/") && options.method === "PUT") {
@@ -1642,7 +1643,7 @@ describe("AI Studio Worker", () => {
     assert.ok(app.includes("HTTP-код: не предоставляется Workers AI binding API"));
   });
 
-  it("keeps North as an optional reviewer when Qwen is enabled and includes workflow source in backend context", () => {
+  it("keeps Muse Ember as an optional reviewer when Qwen is enabled and includes workflow source in backend context", () => {
     const core = readFileSync(new URL("./core.js", import.meta.url), "utf8");
     const app = readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
     assert.match(core, /worker\/workflow\.js/);
@@ -1658,4 +1659,69 @@ describe("AI Studio Worker", () => {
     assert.match(core, /filesReceivedCount: Array\.isArray\(filesReceived\)/);
   });
 
+});
+
+describe("Owner model diagnostics", () => {
+  function probe(agent, cookie, settings = env, origin = "https://studio.test") {
+    return worker.fetch(new Request("https://studio.test/api/agents/check", {
+      method: "POST", headers: { cookie, origin, "content-type": "application/json" },
+      body: JSON.stringify({ agent, prompt: "ignored", model: "ignored" })
+    }), settings);
+  }
+  function answer(prompt) {
+    const [, a, b] = prompt.match(/(\d+) \+ (\d+)/);
+    return String(Number(a) + Number(b));
+  }
+  it("rejects foreign origins, guests, other account IDs and unknown models", async () => {
+    const cookie = await getSessionCookie();
+    assert.equal((await probe("qwen", cookie, env, "https://other.test")).status, 403);
+    assert.equal((await probe("qwen", "")).status, 401);
+    assert.equal((await probe("qwen", cookie, { ...env, TELEGRAM_OWNER_ID: "123" })).status, 401);
+    assert.equal((await probe("__proto__", cookie)).status, 400);
+  });
+  it("checks each configured model directly, ignoring user prompts and thought parts", async t => {
+    const cookie = await getSessionCookie();
+    const seen = [];
+    const settings = { ...env, OPENROUTER_API_KEY: "fake", AI: { async run(model, body) {
+      seen.push(model);
+      return { response: answer(body.messages[0].content) };
+    } } };
+    t.mock.method(globalThis, "fetch", async (url, opts) => {
+      const body = JSON.parse(opts.body);
+      if (body.model) {
+        seen.push(body.model);
+        return Response.json({ model: body.model, choices: [{ message: { content: answer(body.messages[0].content) } }] });
+      }
+      seen.push(url.split("models/")[1].split(":")[0]);
+      const text = answer(body.contents[0].parts[0].text);
+      return Response.json({ candidates: [{ content: { parts: [{ thought: true, text: "private" }, { text }] } }] });
+    });
+    for (const agent of ["gemini","gemini38","gemini36","geminiLite","gemini31Lite","qwen","gemma","north"]) {
+      const data = await (await probe(agent, cookie, settings)).json();
+      assert.equal(data.status, "ok");
+      assert.equal(data.model, seen.at(-1));
+      assert.match(data.example, /^\d+ \+ \d+ = \d+$/);
+    }
+    assert.equal(seen.length, 8);
+    assert.equal(new Set(seen).size, 8);
+  });
+  it("does not substitute another agent or expose errors on quota exhaustion", async t => {
+    const cookie = await getSessionCookie();
+    const call = t.mock.method(globalThis, "fetch", async () => new Response("private", { status: 429 }));
+    const data = await (await probe("gemini", cookie)).json();
+    assert.equal(data.status, "limit");
+    assert.equal(call.mock.callCount(), 1);
+    assert.ok(!JSON.stringify(data).includes("private"));
+    assert.equal((await (await probe("north", cookie)).json()).status, "missing");
+  });
+  it("distinguishes empty, incorrect and timed out Workers AI responses", async () => {
+    const cookie = await getSessionCookie();
+    for (const [status, run] of [
+      ["empty", async () => ({ choices: [{ message: { reasoning_content: "private" } }] })],
+      ["unexpected", async () => ({ response: "0" })],
+      ["timeout", async () => { throw Object.assign(new Error(), { code: 3046 }); }]
+    ]) {
+      assert.equal((await (await probe("gemma", cookie, { ...env, AI: { run } })).json()).status, status);
+    }
+  });
 });

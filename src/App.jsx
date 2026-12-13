@@ -1,3 +1,4 @@
+import { OPENROUTER_MODEL } from '../models.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot, BrainCircuit, Check, ChevronDown, ChevronRight, Volume2, VolumeX,
@@ -28,7 +29,7 @@ const agents = [
   { name: 'Gemini 3.1 Flash-Lite', model: 'Google Gemini API · бесплатный уровень', role: 'Лёгкий дополнительный ревьюер', tone: 'blue', logo: 'data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20stop-color%3D%22%238E75FF%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%2349C6F5%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Cpath%20fill%3D%22url(%23g)%22%20d%3D%22M50%203C55%2028%2072%2045%2097%2050C72%2055%2055%2072%2050%2097C45%2072%2028%2055%203%2050C28%2045%2045%2028%2050%203Z%22%2F%3E%3C%2Fsvg%3E', key: 'gemini31Lite', detail: 'Дополнительная независимая оценка с небольшим бюджетом ответа.' },
   { name: 'Gemma 4 26B', model: 'Cloudflare Workers AI · @cf/google/gemma-4-26b-a4b-it', role: 'Аналитик и контроль качества', tone: 'green', logo: 'https://ai.google.dev/gemma/images/gemma_sq.png', key: 'gemma', detail: 'Независимо проверяет планы и код, выявляет риски, ошибки и недостающие тесты.' },
   { name: 'Qwen 3.8 27B', model: 'Cloudflare Workers AI · @cf/qwen/qwen3.8-27b', role: 'Основной разработчик', tone: 'violet', logo: 'data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22q%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20stop-color%3D%22%2335C7F3%22%2F%3E%3Cstop%20offset%3D%22.55%22%20stop-color%3D%22%237568F6%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23B66BFF%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Cpath%20fill%3D%22url(%23q)%22%20fill-rule%3D%22evenodd%22%20d%3D%22M50%208a42%2042%200%201%200%200%2084a42%2042%200%201%200%200-84Zm0%2018a24%2024%200%201%201%200%2048a24%2024%200%201%201%200-48Z%22%2F%3E%3Cpath%20fill%3D%22url(%23q)%22%20d%3D%22m64%2064%2029%2029H75L55%2073z%22%2F%3E%3C%2Fsvg%3E', key: 'qwen', detail: 'Проектирует архитектуру, пишет и исправляет код.' },
-  { name: 'Cohere North Mini Code', model: 'OpenRouter · cohere/north-mini-code:free', role: 'Независимый ревьюер Qwen · резервный разработчик', tone: 'orange', logo: 'https://cohere.com/apple-touch-icon.png', key: 'north', detail: 'Проверяет изменения Qwen, ищет ошибки и риски. Если Qwen отключён, может самостоятельно выполнить разработку. Нужен ключ OpenRouter.' }
+  { name: 'Meta Muse Ember 1.1', model: 'OpenRouter · ' + OPENROUTER_MODEL, role: 'Независимый ревьюер Qwen · резервный разработчик', tone: 'orange', logo: 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"%3E%3Cpath d="M3 21C3 6 9 5 16 16S29 29 29 21 24 4 16 16 3 30 3 21Z" fill="none" stroke="%23558cff" stroke-width="3"/%3E%3C/svg%3E', key: 'north', detail: 'Проверяет изменения Qwen, ищет ошибки и риски. Если Qwen отключён, может самостоятельно выполнить разработку. Нужен ключ OpenRouter.' }
 ];
 
 
@@ -236,7 +237,85 @@ function readTeamSettings() {
   } catch { return DEFAULT_TEAM_SETTINGS; }
 }
 
+function StudioHelp({ isOwner }) {
+  const dialog = useRef(null);
+  return <>
+    <button type="button" className="icon-button" aria-label="Помощь" aria-haspopup="dialog"
+      onClick={() => dialog.current.showModal()}><CircleHelp size={17} /></button>
+    <dialog ref={dialog} className="studio-help" aria-labelledby="help-title">
+      <h2 id="help-title">Как пользоваться AI Studio</h2>
+      <p>В разделе «Чат с ИИ» задайте вопрос и укажите, в каком виде нужен ответ. Например, «Объясни эту ошибку простыми словами и предложи три способа её исправить».</p>
+      {isOwner ? <>
+        <p>Чтобы дать задание команде, откройте «Проекты», выберите проект и создайте задачу. Опишите ожидаемый результат и способ проверки.</p>
+        <p>Простые вопросы студия может направить в чат. Ход командных задач и результаты доступны в разделе «Процессы».</p>
+      </> : <p>Вам доступен чат. Проектами, файлами и доступом к GitHub управляет владелец студии.</p>}
+      <form method="dialog"><button className="primary-button">Закрыть</button></form>
+    </dialog>
+  </>;
+}
+
+const checkLabels = {
+  queued: 'В очереди', running: 'Проверяем…', ok: 'Работает', missing: 'Нет ключа или подключения',
+  timeout: 'Время ожидания истекло', denied: 'Провайдер отклонил доступ', unavailable: 'Модель недоступна',
+  limit: 'Превышен лимит', failure: 'Ошибка провайдера', empty: 'Нет ответа', unexpected: 'Ответ не прошёл проверку',
+  different: 'Ответила другая модель', session: 'Войдите как владелец', network: 'Нет связи с сервером проверки'
+};
+
+function useAgentChecks() {
+  const [results, setResults] = useState({});
+  const [busy, setBusy] = useState(false);
+  async function run(keys) {
+    if (busy || !keys.length) return;
+    setBusy(true);
+    setResults(old => ({ ...old, ...Object.fromEntries(keys.map(key => [key, { status: 'queued' }])) }));
+    const queue = [...keys];
+    async function consume() {
+      while (queue.length) {
+        const agent = queue.shift();
+        const update = value => setResults(old => ({ ...old, [agent]: value }));
+        update({ status: 'running' });
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 35000);
+        try {
+          const response = await fetch('/api/agents/check', {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agent }), signal: controller.signal
+          });
+          if ([401,403].includes(response.status)) update({ status: 'session' });
+          else {
+            const data = await response.json();
+            if (!response.ok || data.agent !== agent || !Object.hasOwn(checkLabels, data.status)) throw new Error();
+            update(data);
+          }
+        } catch {
+          update({ status: controller.signal.aborted ? 'timeout' : 'network' });
+        } finally { clearTimeout(timer); }
+      }
+    }
+    try { await Promise.all([consume(), consume()]); }
+    finally { setBusy(false); }
+  }
+  return { results, run, busy };
+}
+
+function AgentCheck({ agent, enabled, checks }) {
+  const result = checks.results[agent.key];
+  return <span className="agent-check">
+    {enabled && <button type="button" disabled={checks.busy} aria-label={'Проверить ' + agent.name}
+      onClick={() => checks.run([agent.key])}>Проверить</button>}
+    <span role="status" data-check={enabled ? result?.status : undefined}>
+      {!enabled ? 'Отключён' : result && <>
+        {checkLabels[result.status]}{result.code ? ' · ' + result.code : ''}
+        {result.example && ' · ' + result.example}
+        {result.ms != null && ' · ' + result.ms + ' мс'}
+        {result.model && <small>{result.model}</small>}
+      </>}
+    </span>
+  </span>;
+}
+
 function App() {
+  const checks = useAgentChecks();
   const [active, setActive] = useState('Обзор');
   const [ambientEnabled, setAmbientEnabled] = useState(true);
   const [task, setTask] = useState('');
@@ -564,7 +643,7 @@ function App() {
     setTeamSettings(current => {
       const agents = { ...current.agents, [key]: enabled };
       if (!agents.qwen && !agents.north) {
-        setSettingsNotice('Нельзя отключить обоих разработчиков. Оставьте включённым Qwen или North.');
+        setSettingsNotice('Нельзя отключить обоих разработчиков. Оставьте включённым Qwen или Muse Ember.');
         return current;
       }
       setSettingsNotice('');
@@ -741,7 +820,7 @@ function App() {
     if (useChatRoute) {
       setChatLoading(true);
       setChatGithubResult(null);
-      const chatLead = teamSettings.agents.gemini ? 'Gemini 4 Hydrogen' : teamSettings.agents.gemini38 ? 'Gemini 3.8 Flash' : teamSettings.agents.gemini36 ? 'Gemini 3.6 Flash' : teamSettings.agents.geminiLite ? 'Gemini 3.5 Flash-Lite' : teamSettings.agents.gemini31Lite ? 'Gemini 3.1 Flash-Lite' : teamSettings.agents.qwen ? 'Qwen' : teamSettings.agents.north ? 'Cohere North' : 'Gemma';
+      const chatLead = teamSettings.agents.gemini ? 'Gemini 4 Hydrogen' : teamSettings.agents.gemini38 ? 'Gemini 3.8 Flash' : teamSettings.agents.gemini36 ? 'Gemini 3.6 Flash' : teamSettings.agents.geminiLite ? 'Gemini 3.5 Flash-Lite' : teamSettings.agents.gemini31Lite ? 'Gemini 3.1 Flash-Lite' : teamSettings.agents.qwen ? 'Qwen' : teamSettings.agents.north ? 'Muse Ember' : 'Gemma';
       setChatStatus(chatLead + ' получает запрос и готовит ответ…');
       setChatMessages(current => [...current, { role: 'user', content: value }].slice(-24));
       try {
@@ -767,7 +846,7 @@ function App() {
         const usedAgentNames = (data.agentsUsed || [data.agent]).map(key => ({
           gemini: 'Gemini 4 Hydrogen', gemini38: 'Gemini 3.8', gemini36: 'Gemini 3.6',
           geminiLite: 'Gemini Flash-Lite', gemini31Lite: 'Gemini 3.1 Flash-Lite',
-          qwen: 'Qwen', gemma: 'Gemma', north: 'Cohere North'
+          qwen: 'Qwen', gemma: 'Gemma', north: 'Muse Ember'
         }[key] || key));
         setChatStatus('Ответ готов · ' + usedAgentNames.join(' + ') +
           (data.consultationFailures ? ' · не ответили: ' + data.consultationFailures : ''));
@@ -846,9 +925,9 @@ function App() {
         const activeNames = [];
         if (teamSettings.agents.gemini) activeNames.push('Gemini');
         if (teamSettings.agents.qwen) activeNames.push('Qwen');
-        else activeNames.push('Cohere North Mini Code');
+        else activeNames.push('Meta Muse Ember 1.1');
         if (teamSettings.agents.gemma && teamSettings.intensity >= 50) activeNames.push('Gemma');
-        if (teamSettings.agents.north && teamSettings.agents.qwen && teamSettings.intensity >= 50) activeNames.push('North · ревью');
+        if (teamSettings.agents.north && teamSettings.agents.qwen && teamSettings.intensity >= 50) activeNames.push('Muse Ember · ревью');
         setReviewStatus(statusData.status === 'queued'
           ? 'Задача в очереди Cloudflare Workflows…'
           : activeNames.join(', ') + ' выполняют задачу. Это может занять несколько минут…');
@@ -882,7 +961,7 @@ function App() {
       setQwenReview(actualAgents.includes('qwen') || actualAgents.includes('north') ? { ok: true, review: data.qwenReview || 'Изменения подготовлены.' } : null);
       setGemmaReview(actualAgents.includes('gemma') ? { ok: true, review: data.gemmaReview || 'Проверка завершена.' } : null);
       const count = (data.filesChanged || []).length;
-      const developerName = actualAgents.includes('qwen') ? 'Qwen' : actualAgents.includes('north') ? 'Cohere North Mini Code' : 'разработчик';
+      const developerName = actualAgents.includes('qwen') ? 'Qwen' : actualAgents.includes('north') ? 'Meta Muse Ember 1.1' : 'разработчик';
       setReviewStatus(data.branch
         ? 'Проверка пройдена. ' + developerName + ' подготовил ' + count + ' файл(ов) в отдельной GitHub-ветке.'
         : 'Анализ завершён. Изменения файлов не потребовались.');
@@ -967,7 +1046,7 @@ function App() {
       <main className={active === 'Чат с ИИ' ? "main-area chat-active" : "main-area"}>
         <header className="topbar">
           <div className="breadcrumbs"><span>AI Studio</span><ChevronRight size={14} /><strong>{title}</strong></div>
-          <div className="topbar-right"><span className="date-label">{greeting}</span><button className={"ambient-toggle " + (ambientEnabled ? "is-on" : "")} type="button" aria-pressed={ambientEnabled} aria-label={ambientEnabled ? "Выключить космический фон" : "Включить космический фон"} title={ambientEnabled ? "Выключить космический фон" : "Включить космический фон"} onClick={() => setAmbientEnabled(value => !value)}>{ambientEnabled ? <Volume2 size={16}/> : <VolumeX size={16}/>}<span>{ambientEnabled ? "Звук включён" : "Звук"}</span></button><button className="icon-button" aria-label="Помощь"><CircleHelp size={17} /></button><div className="top-avatar">{sessionRole === 'owner' ? 'Р' : 'У'}</div></div>
+          <div className="topbar-right"><span className="date-label">{greeting}</span><button className={"ambient-toggle " + (ambientEnabled ? "is-on" : "")} type="button" aria-pressed={ambientEnabled} aria-label={ambientEnabled ? "Выключить космический фон" : "Включить космический фон"} title={ambientEnabled ? "Выключить космический фон" : "Включить космический фон"} onClick={() => setAmbientEnabled(value => !value)}>{ambientEnabled ? <Volume2 size={16}/> : <VolumeX size={16}/>}<span>{ambientEnabled ? "Звук включён" : "Звук"}</span></button><StudioHelp isOwner={sessionRole === 'owner'} /><div className="top-avatar">{sessionRole === 'owner' ? 'Р' : 'У'}</div></div>
         </header>
 
         <div className={active === 'Чат с ИИ' ? "page-content chat-content" : "page-content"}>
@@ -1057,22 +1136,22 @@ function App() {
                   <span className={'process-state ' + (item.state === 'complete' ? 'success' : item.state === 'failed' ? 'error' : 'pending')}>{item.status}</span>
                 </div>
                 {item.stageLabel && <p className="process-hint">Этап: {item.stageLabel}</p>}
-                {item.agents && <p className="process-hint">Агенты: {Object.entries(item.agents).map(([key, state]) => ({ gemini: "Gemini 4 Hydrogen", gemini38: "Gemini 3.8", gemini36: "Gemini 3.6", geminiLite: "Gemini Flash-Lite", gemini31Lite: "Gemini 3.1 Flash-Lite", qwen: "Qwen", gemma: "Gemma", north: "Cohere North" }[key] + " — " + state)).join(" · ")}</p>}
+                {item.agents && <p className="process-hint">Агенты: {Object.entries(item.agents).map(([key, state]) => ({ gemini: "Gemini 4 Hydrogen", gemini38: "Gemini 3.8", gemini36: "Gemini 3.6", geminiLite: "Gemini Flash-Lite", gemini31Lite: "Gemini 3.1 Flash-Lite", qwen: "Qwen", gemma: "Gemma", north: "Muse Ember" }[key] + " — " + state)).join(" · ")}</p>}
                 {item.events?.length > 0 && <details className="process-hint"><summary>Журнал работы команды ({item.events.length})</summary><ol>{item.events.slice().reverse().map(event => <li key={event.id}>{new Date(event.at).toLocaleTimeString("ru-RU")} · {event.label}</li>)}</ol></details>}
                 {item.error && <p className="process-error">{item.error}</p>}
                 {item.result?.summary && <p className="process-summary">{item.result.summary}</p>}
                 {item.result?.delegation?.length > 0 && <div className="process-agent-results">
                   <strong>Назначения и результаты исполнителей</strong>
                   {item.result.delegation.map((entry, index) => <div className="process-agent-result" key={entry.agent + index}>
-                    <span><b>{({ gemini: "Gemini", qwen: "Qwen", north: "Cohere North", gemma: "Gemma" }[entry.agent] || entry.agent)}</b>{entry.files?.length ? " · файлы: " + entry.files.join(", ") : " · файлы не изменялись"}</span>
+                    <span><b>{({ gemini: "Gemini", qwen: "Qwen", north: "Muse Ember", gemma: "Gemma" }[entry.agent] || entry.agent)}</b>{entry.files?.length ? " · файлы: " + entry.files.join(", ") : " · файлы не изменялись"}</span>
                     {entry.summary && <p>{entry.summary}</p>}
                     {entry.task && <small>{entry.task}</small>}
                   </div>)}
                 </div>}
-                {item.result?.agentsUsed?.length > 0 && <p className="process-hint">Фактически вызваны: {item.result.agentsUsed.map(key => ({ gemini: "Gemini", gemini38: "Gemini 3.8", gemini36: "Gemini 3.6", geminiLite: "Gemini Flash-Lite", gemini31Lite: "Gemini 3.1 Flash-Lite", qwen: "Qwen", north: "Cohere North", gemma: "Gemma" }[key] || key)).join(" · ")}</p>}
+                {item.result?.agentsUsed?.length > 0 && <p className="process-hint">Фактически вызваны: {item.result.agentsUsed.map(key => ({ gemini: "Gemini", gemini38: "Gemini 3.8", gemini36: "Gemini 3.6", geminiLite: "Gemini Flash-Lite", gemini31Lite: "Gemini 3.1 Flash-Lite", qwen: "Qwen", north: "Muse Ember", gemma: "Gemma" }[key] || key)).join(" · ")}</p>}
                 {item.result?.qwenReview && <p className="process-hint">Проверка Qwen: {item.result.qwenReview}</p>}
                 {item.result?.gemmaReview && <p className="process-hint">Проверка Gemma: {typeof item.result.gemmaReview === "string" ? item.result.gemmaReview : item.result.gemmaReview.summary || "Результат получен"}</p>}
-                {item.result?.northReview && <p className="process-hint">Проверка Cohere North: {typeof item.result.northReview === "string" ? item.result.northReview : item.result.northReview.summary || "Результат получен"}</p>}
+                {item.result?.northReview && <p className="process-hint">Проверка Muse Ember: {typeof item.result.northReview === "string" ? item.result.northReview : item.result.northReview.summary || "Результат получен"}</p>}
                 {item.result?.pullRequest?.url && <div className="process-links"><a href={item.result.pullRequest.url} target="_blank" rel="noreferrer">Открыть PR #{item.result.pullRequest.number} ↗</a></div>}
                 {item.result?.pullRequestError && <p className="process-error">PR не создан: {item.result.pullRequestError}</p>}
                 {item.result?.branch && <div className="process-links"><a href={'https://github.com/adadd89-sys/AI-Studio/tree/' + item.result.branch} target="_blank" rel="noreferrer">Открыть ветку GitHub ↗</a><a href={'https://github.com/adadd89-sys/AI-Studio/compare/main...' + item.result.branch} target="_blank" rel="noreferrer">Сравнить изменения ↗</a></div>}
@@ -1088,8 +1167,17 @@ function App() {
               <div className="mode-options"><button className={teamSettings.mode === 'chat' ? 'mode-option selected' : 'mode-option'} onClick={() => updateTeamSetting('mode','chat')}><MessageCircle size={16}/><strong>Общение</strong><span>Диалог и GitHub-инструменты Gemini</span></button><button className={teamSettings.mode === 'normal' ? 'mode-option selected' : 'mode-option'} onClick={() => updateTeamSetting('mode','normal')}><Gauge size={16}/><strong>Обычная работа</strong><span>План, выполнение и нужные проверки</span></button><button className={teamSettings.mode === 'max' ? 'mode-option selected' : 'mode-option'} onClick={() => { updateTeamSetting('mode','max'); updateTeamSetting('intensity',100); }}><Zap size={16}/><strong>Максимальная нагрузка</strong><span>100% интенсивность и глубокая проверка. Участвуют только включённые агенты</span></button></div>
             </div>
             <div className="settings-card"><div className="settings-title"><div><strong>Участие агентов</strong><span>Отключённый агент не должен получать запросы</span></div></div>
-              <div className="agent-toggle-list">{agents.map(agent => { const enabled = Boolean(teamSettings.agents[agent.key]); return <div className="agent-toggle" key={agent.key}><img className="agent-logo" src={agent.logo} alt={agent.name + ' logo'} loading="lazy"/><span className="agent-toggle-copy"><strong>{agent.name}</strong><small>{agent.model}</small><small className="agent-role-setting">{agent.role}</small></span><button type="button" className={'agent-switch ' + (enabled ? 'is-on' : '')} role="switch" aria-checked={enabled} aria-label={(enabled ? 'Выключить ' : 'Включить ') + agent.name} onClick={() => toggleAgent(agent.key, !enabled)}><span className="agent-switch-knob"/><span className="agent-switch-state">{enabled ? 'Вкл' : 'Выкл'}</span></button></div>; })}</div>
-              <p className="settings-note">Qwen — основной разработчик. Cohere North при включённом Qwen работает независимым ревьюером и не блокирует сохранение изменений, если сам не смог проверить результат. Если Qwen выключен, North становится разработчиком. Gemma и выбранные Gemini 3.x также выполняют независимое ревью при интенсивности от 50%; от 80% команда может сделать одну попытку исправления после замечаний успешных проверок. Gemini 3.8 Flash, 3.6 Flash, 3.5 Flash-Lite и 3.1 Flash-Lite используют GEMINI_API_KEY. Дополнительные Gemini-ревьюеры по умолчанию выключены, чтобы беречь бесплатные квоты. Google может взимать плату, если проект API подключён к платному тарифу или включены платные инструменты; бесплатный тариф имеет ограничения.</p>
+              {sessionRole === 'owner' && <div className="agent-check-controls">
+                <button className="primary-button" type="button" disabled={checks.busy}
+                  onClick={() => checks.run(agents.filter(a => teamSettings.agents[a.key]).map(a => a.key))}>
+                  {checks.busy ? 'Проверяем агентов…' : 'Проверить всех агентов'}
+                </button>
+                <p className="settings-note">По одному запросу на включённую модель без переключения на резерв. Проверка расходует квоту провайдера. Код и переписка не отправляются.</p>
+              </div>}
+              <div className="agent-toggle-list">{agents.map(agent => { const enabled = Boolean(teamSettings.agents[agent.key]); return <div className="agent-toggle" key={agent.key}><img className="agent-logo" src={agent.logo} alt={agent.name + ' logo'} loading="lazy"/><span className="agent-toggle-copy"><strong>{agent.name}</strong><small>{agent.model}</small><small className="agent-role-setting">{agent.role}</small>
+                {sessionRole === 'owner' && <AgentCheck agent={agent} enabled={enabled} checks={checks} />}
+              </span><button type="button" disabled={checks.busy} className={'agent-switch ' + (enabled ? 'is-on' : '')} role="switch" aria-checked={enabled} aria-label={(enabled ? 'Выключить ' : 'Включить ') + agent.name} onClick={() => toggleAgent(agent.key, !enabled)}><span className="agent-switch-knob"/><span className="agent-switch-state">{enabled ? 'Вкл' : 'Выкл'}</span></button></div>; })}</div>
+              <p className="settings-note">Qwen — основной разработчик. Muse Ember при включённом Qwen работает независимым ревьюером и не блокирует сохранение изменений, если сам не смог проверить результат. Если Qwen выключен, Muse Ember становится разработчиком. Gemma и выбранные Gemini 3.x также выполняют независимое ревью при интенсивности от 50%; от 80% команда может сделать одну попытку исправления после замечаний успешных проверок. Gemini 3.8 Flash, 3.6 Flash, 3.5 Flash-Lite и 3.1 Flash-Lite используют GEMINI_API_KEY. Дополнительные Gemini-ревьюеры по умолчанию выключены, чтобы беречь бесплатные квоты. Google может взимать плату, если проект API подключён к платному тарифу или включены платные инструменты; бесплатный тариф имеет ограничения.</p>
               {settingsNotice && <p className="task-error" role="alert">{settingsNotice}</p>}
             </div>
             <div className="settings-save-note"><Check size={15}/> Настройки сохраняются на этом устройстве и применяются к следующим задачам.</div>
@@ -1098,7 +1186,7 @@ function App() {
             <div className="usage-period">{[['today','Сегодня'],['week','7 дней'],['month','30 дней']].map(([key,label]) => <button key={key} className={usagePeriod === key ? 'selected' : ''} onClick={() => setUsagePeriod(key)}>{label}</button>)}</div>
             <div className="usage-metrics"><article><span>Запросы AI Studio</span><strong>{trackedRequests}</strong><small>По локальной истории приложения</small></article><article><span>Neurons</span><strong>{trackedNeurons || 'Нет данных'}</strong><small>Точное потребление смотрите в Cloudflare</small></article><article><span>Запуски задач</span><strong>{visibleUsage.length}</strong><small>На этом устройстве</small></article></div>
             <div className="settings-card"><div className="settings-title"><div><strong>Лимит Cloudflare Workers AI</strong><span>Qwen и Gemma используют общий дневной пул</span></div></div><p className="settings-note">AI Studio пока не получает достоверное число оставшихся Neurons из Worker API. Не показываем оценку как фактический остаток.</p><a className="external-dashboard-link" href="https://dash.cloudflare.com/?to=/:account/workers/ai" target="_blank" rel="noreferrer">Открыть статистику Cloudflare ↗</a></div>
-            <div className="settings-card"><div className="settings-title"><div><strong>OpenRouter · North Mini Code</strong><span>Бесплатный уровень модели</span></div></div><p className="settings-note">Бесплатная квота OpenRouter зависит от действующих правил аккаунта. Здесь учитываются только вызовы, которые AI Studio сможет подтвердить; остаток аккаунта не предполагается.</p><a className="external-dashboard-link" href="https://openrouter.ai/activity" target="_blank" rel="noreferrer">Открыть активность OpenRouter ↗</a></div>
+            <div className="settings-card"><div className="settings-title"><div><strong>OpenRouter · Meta Muse Ember 1.1</strong><span>Бесплатный уровень модели</span></div></div><p className="settings-note">Бесплатная квота OpenRouter зависит от действующих правил аккаунта. Здесь учитываются только вызовы, которые AI Studio сможет подтвердить; остаток аккаунта не предполагается.</p><a className="external-dashboard-link" href="https://openrouter.ai/activity" target="_blank" rel="noreferrer">Открыть активность OpenRouter ↗</a></div>
             <div className="settings-card"><strong>История задач</strong>{visibleUsage.length ? <div className="usage-history">{visibleUsage.map(item => <div key={item.id}><span>{new Date(item.at).toLocaleString('ru-RU')}</span><strong>{item.task}</strong><small>{item.agents?.join(' · ') || 'Состав команды не записан'} · {item.intensity}%</small></div>)}</div> : <p className="settings-note">За выбранный период задач пока нет.</p>}</div>
           </section> : <>
           <section className="welcome-row">
@@ -1118,7 +1206,7 @@ function App() {
             {agentExecutionDetails.length > 0 && <section className="review-failure-panel agent-execution-panel" aria-live="polite">
               <div className="review-failure-heading"><ShieldCheck size={17}/><strong>Диагностика выполнения агентов</strong></div>
               {agentExecutionDetails.map((entry, index) => <div className="review-failure-section" key={entry.agent + '-' + index}>
-                <strong>{({ qwen: 'Qwen · разработчик', north: 'Cohere North · ревьюер' }[entry.agent] || entry.agent)} · {entry.status === 'success' ? 'ответ получен' : 'ошибка выполнения'}</strong>
+                <strong>{({ qwen: 'Qwen · разработчик', north: 'Muse Ember · ревьюер' }[entry.agent] || entry.agent)} · {entry.status === 'success' ? 'ответ получен' : 'ошибка выполнения'}</strong>
                 {entry.model && <p>Модель: {entry.model}</p>}
                 {entry.transport && <p>Транспорт: {entry.transport}</p>}
                 {entry.providerStatus === "success" && <p>Вызов провайдера: успешно</p>}
@@ -1134,7 +1222,7 @@ function App() {
               <div className="review-failure-heading"><ShieldCheck size={17}/><strong>Подробности проверки команды</strong></div>
               {reviewFailure.summary && <p className="review-failure-summary">{reviewFailure.summary}</p>}
               {reviewFailure.issues.length > 0 ? <div className="review-failure-section"><strong>Замечания ревьюеров</strong><ul>{reviewFailure.issues.map((issue, index) => <li key={index}>{typeof issue === 'string' ? issue : (issue.message || issue.description || JSON.stringify(issue))}</li>)}</ul></div> : <p className="review-failure-muted">Сервер не передал список отдельных замечаний.</p>}
-              {reviewFailure.northReview && <div className="review-failure-section"><strong>Cohere North · независимая проверка</strong><p>{reviewFailure.northReview.summary || (reviewFailure.northReview.approved ? 'Одобрено' : 'Не одобрено')}</p>{Array.isArray(reviewFailure.northReview.issues) && reviewFailure.northReview.issues.length > 0 && <ul>{reviewFailure.northReview.issues.map((issue, index) => <li key={index}>{typeof issue === 'string' ? issue : (issue.message || issue.description || JSON.stringify(issue))}</li>)}</ul>}</div>}
+              {reviewFailure.northReview && <div className="review-failure-section"><strong>Muse Ember · независимая проверка</strong><p>{reviewFailure.northReview.summary || (reviewFailure.northReview.approved ? 'Одобрено' : 'Не одобрено')}</p>{Array.isArray(reviewFailure.northReview.issues) && reviewFailure.northReview.issues.length > 0 && <ul>{reviewFailure.northReview.issues.map((issue, index) => <li key={index}>{typeof issue === 'string' ? issue : (issue.message || issue.description || JSON.stringify(issue))}</li>)}</ul>}</div>}
               <p className="review-failure-footnote">Изменения не сохранены в GitHub. Исправления можно запускать после разбора замечаний.</p>
             </section>}
             {lastPlan && <div className="generated-plan">
@@ -1148,20 +1236,20 @@ function App() {
                 {executionResult.model && <span>Планирование: <strong>{executionResult.model}</strong>{executionResult.fallbackUsed ? ' · резервная модель после сбоя основной' : ' · основная модель'}</span>}
                 {executionResult.pullRequest?.url && <a href={executionResult.pullRequest.url} target="_blank" rel="noreferrer">Открыть Pull Request #{executionResult.pullRequest.number} →</a>}
                 {executionResult.pullRequestError && <span className="review-error">Ветка создана, но PR не открылся: {executionResult.pullRequestError}</span>}
-                {(executionResult.delegation || []).map((item, index) => <span key={item.agent + index}><strong>{item.agent === "qwen" ? "Qwen" : "Cohere North"} — отдельное задание:</strong> {item.task} · файлы: {(item.files || []).join(", ") || "изменений нет"}</span>)}
+                {(executionResult.delegation || []).map((item, index) => <span key={item.agent + index}><strong>{item.agent === "qwen" ? "Qwen" : "Muse Ember"} — отдельное задание:</strong> {item.task} · файлы: {(item.files || []).join(", ") || "изменений нет"}</span>)}
                 <span>Изменено файлов: {(executionResult.filesChanged || []).length}</span>
                 {(executionResult.filesChanged || []).map(file => <span key={file.path}>{file.path}</span>)}
                 <a href={'https://github.com/adadd89-sys/AI-Studio/tree/' + executionResult.branch} target="_blank" rel="noreferrer">Открыть ветку с изменениями в GitHub →</a>
                 <a href={'https://github.com/adadd89-sys/AI-Studio/compare/main...' + executionResult.branch} target="_blank" rel="noreferrer">Посмотреть сравнение с main →</a>
               </div>}
               <div className="review-kit">
-                <div className="review-kit-heading"><strong>Результаты работы команды</strong><span>{(executionResult?.agentsUsed || []).map(key => ({gemini:'Gemini',gemini38:'Gemini 3.8',gemini36:'Gemini 3.6',geminiLite:'Gemini Lite',gemini31Lite:'Gemini 3.1 Lite',qwen:'Qwen',gemma:'Gemma',north:'North'}[key] || key)).join(' · ') || 'Нет данных об агентах'}</span></div>
+                <div className="review-kit-heading"><strong>Результаты работы команды</strong><span>{(executionResult?.agentsUsed || []).map(key => ({gemini:'Gemini',gemini38:'Gemini 3.8',gemini36:'Gemini 3.6',geminiLite:'Gemini Lite',gemini31Lite:'Gemini 3.1 Lite',qwen:'Qwen',gemma:'Gemma',north:'Muse Ember'}[key] || key)).join(' · ') || 'Нет данных об агентах'}</span></div>
                 <p>{reviewStatus || "Gemini распределяет отдельные задания между разработчиками; независимые модели проверяют изменения."}</p>
-                {executionResult && <p className="settings-note">Независимое ревью: {(executionResult.reviewers || []).map(key => ({gemini38:'Gemini 3.8',gemini36:'Gemini 3.6',geminiLite:'Gemini Lite',gemini31Lite:'Gemini 3.1 Lite',gemma:'Gemma',north:'North'}[key] || key)).join(' · ') || 'не запускалось на выбранной интенсивности'}.</p>}
+                {executionResult && <p className="settings-note">Независимое ревью: {(executionResult.reviewers || []).map(key => ({gemini38:'Gemini 3.8',gemini36:'Gemini 3.6',geminiLite:'Gemini Lite',gemini31Lite:'Gemini 3.1 Lite',gemma:'Gemma',north:'Muse Ember'}[key] || key)).join(' · ') || 'не запускалось на выбранной интенсивности'}.</p>}
                 <div className="agent-reviews">
                   <div className="agent-review"><strong>Gemma 4 · Cloudflare Workers AI</strong>{gemmaReview ? (gemmaReview.ok ? <p>{gemmaReview.review}</p> : <p className="review-error">{gemmaReview.error}</p>) : executionResult && !executionResult.agentsUsed?.includes('gemma') ? <span>Не запускалась: проверка не требовалась при выбранной интенсивности или не было изменений.</span> : <span>Ожидает проверки…</span>}</div>
-                  <div className="agent-review"><strong>{teamSettings.agents.qwen ? "Qwen 3.8 · Cloudflare Workers AI" : "Cohere North Mini Code · OpenRouter"}</strong>{qwenReview ? (qwenReview.ok ? <p>{qwenReview.review}</p> : <p className="review-error">{qwenReview.error}</p>) : <span>Ожидает проверки…</span>}</div>
-                  {executionResult?.northReview && <div className="agent-review"><strong>North Mini Code · независимое ревью</strong><p>{executionResult.northReview.summary || (executionResult.northReview.approved ? "Одобрено" : "Есть замечания")}</p></div>}
+                  <div className="agent-review"><strong>{teamSettings.agents.qwen ? "Qwen 3.8 · Cloudflare Workers AI" : "Meta Muse Ember 1.1 · OpenRouter"}</strong>{qwenReview ? (qwenReview.ok ? <p>{qwenReview.review}</p> : <p className="review-error">{qwenReview.error}</p>) : <span>Ожидает проверки…</span>}</div>
+                  {executionResult?.northReview && <div className="agent-review"><strong>Meta Muse Ember 1.1 · независимое ревью</strong><p>{executionResult.northReview.summary || (executionResult.northReview.approved ? "Одобрено" : "Есть замечания")}</p></div>}
                 </div>
               </div>
             </div>}
@@ -1171,7 +1259,7 @@ function App() {
             <div className="section-heading"><div><div className="eyebrow">ВАШИ СПЕЦИАЛИСТЫ</div><h2>Команда ИИ</h2></div><button className="subtle-button" onClick={() => setActive('Команда ИИ')}>Вся команда <ChevronRight size={15} /></button></div>
             <div className="agent-grid">
               {agents.map(agent => {
-                const configured = agent.key === 'gemini' ? Boolean(geminiHealth?.modelConfigured) : agent.key === 'north' ? Boolean(geminiHealth?.openrouterConfigured) : Boolean(geminiHealth?.qwenConfigured);
+                const configured = agent.key.startsWith('gemini') ? Boolean(geminiHealth?.modelConfigured) : agent.key === 'north' ? Boolean(geminiHealth?.openrouterConfigured) : Boolean(geminiHealth?.qwenConfigured);
                 const usedAgents = executionResult?.agentsUsed || [];
                 const agentWasUsed = agent.key === 'qwen' ? usedAgents.includes('qwen') : usedAgents.includes(agent.key);
                 const result = agent.key === 'gemini' ? geminiCallStatus : agent.key === 'gemma' ? gemmaReview?.ok : agent.key === 'qwen' ? qwenReview?.ok : usedAgents.includes('north');
