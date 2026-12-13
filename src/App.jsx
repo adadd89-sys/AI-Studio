@@ -247,7 +247,7 @@ function StudioHelp({ isOwner }) {
       <p>В разделе «Чат с ИИ» задайте вопрос и укажите, в каком виде нужен ответ. Например, «Объясни эту ошибку простыми словами и предложи три способа её исправить».</p>
       {isOwner ? <>
         <p>Чтобы дать задание команде, откройте «Проекты», выберите проект и создайте задачу. Опишите ожидаемый результат и способ проверки.</p>
-        <p>Простые вопросы студия может направить в чат. Ход командных задач и результаты доступны в разделе «Процессы».</p>
+        <p>В чате нажмите «Передать команде» под ответом, проверьте текст и нажмите «Запустить команду». Ход командных задач и результаты доступны в разделе «Процессы».</p>
       </> : <p>Вам доступен чат. Проектами, файлами и доступом к GitHub управляет владелец студии.</p>}
       <form method="dialog"><button className="primary-button">Закрыть</button></form>
     </dialog>
@@ -800,7 +800,19 @@ function App() {
     }
   }
 
-  async function submitTask(event) {
+  function prepareTeamTask(index) {
+    const question = chatMessages[index - 1];
+    const answer = chatMessages[index];
+    if (sessionRole !== 'owner' || isSubmitting || question?.role !== 'user' || !answer?.content) return;
+    if (task.trim() && !window.confirm('Заменить текущий черновик задачей из диалога?')) return;
+    setTask(question.content + '\n\nПредложение из чата для проверки и реализации:\n' + answer.content);
+    setTaskError('');
+    updateTeamSetting('mode', 'normal');
+    setActive('Обзор');
+    requestAnimationFrame(() => document.querySelector('.task-panel textarea')?.focus());
+  }
+
+  async function submitTask(event, route) {
     event.preventDefault();
     const value = task.trim();
     if (!value || isSubmitting) return;
@@ -808,16 +820,7 @@ function App() {
     setTaskError('');
     setReviewFailure(null);
     setAgentExecutionDetails([]);
-    const requiresTeamWorkflow =
-      value.length > 260 ||
-      /(?:реализ|разработ|созда|исправ|отлад|рефактор|архитектур|оптимиз|безопасност|интеграц|миграц|депло|тестирован|покрыти[ея] тест|pull request|\bpr\b|github|репозитор|worker|cloudflare|api|backend|frontend|typescript|javascript|react|sql|база данных|производительност|масштабирован|сравни модели|сравнительный анализ|проанализируй проект|найди причину ошибки)/i.test(value) ||
-      (value.split(/[.!?;]+/).filter(part => part.trim().length > 0).length >= 4 && value.length > 180);
-    const useChatRoute = teamSettings.mode === 'chat' || !requiresTeamWorkflow;
-    if (!requiresTeamWorkflow && teamSettings.mode !== 'chat') {
-      setActive('Чат с ИИ');
-      updateTeamSetting('mode', 'chat');
-    }
-    if (useChatRoute) {
+    if (route === 'chat' || sessionRole !== 'owner') {
       setChatLoading(true);
       setChatGithubResult(null);
       const chatLead = teamSettings.agents.gemini ? 'Gemini 4 Hydrogen' : teamSettings.agents.gemini38 ? 'Gemini 3.8 Flash' : teamSettings.agents.gemini36 ? 'Gemini 3.6 Flash' : teamSettings.agents.geminiLite ? 'Gemini 3.5 Flash-Lite' : teamSettings.agents.gemini31Lite ? 'Gemini 3.1 Flash-Lite' : teamSettings.agents.qwen ? 'Qwen' : teamSettings.agents.north ? 'Muse Ember' : 'Gemma';
@@ -861,6 +864,7 @@ function App() {
       }
       return;
     }
+    const workflowSettings = teamSettings.mode === 'chat' ? { ...teamSettings, mode: 'normal' } : teamSettings;
     setLastPlan(null);
     setExecutionResult(null);
     setGemmaReview(null);
@@ -873,7 +877,7 @@ function App() {
       const response = await fetch('/api/execute', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ task: value, teamSettings, projectId: selectedProjectId || null })
+        body: JSON.stringify({ task: value, teamSettings: workflowSettings, projectId: selectedProjectId || null })
       });
       const started = await response.json();
       if (!response.ok) throw new Error(started.error || 'Не удалось запустить задачу.');
@@ -884,7 +888,7 @@ function App() {
         ...(started.task || {}),
         id: started.jobId, jobId: started.jobId, title: value,
         status: 'В очереди', state: 'queued', time: 'Только что',
-        createdAt: new Date().toISOString(), teamSettings, projectId: selectedProjectId || null, projectName: projects.find(item => item.id === selectedProjectId)?.name || null
+        createdAt: new Date().toISOString(), teamSettings: workflowSettings, projectId: selectedProjectId || null, projectName: projects.find(item => item.id === selectedProjectId)?.name || null
       };
       setTasks(current => [jobRecord, ...current.filter(item => item.jobId !== started.jobId)].slice(0, 100));
       let data = null;
@@ -953,7 +957,7 @@ function App() {
       });
       setExecutionResult(data);
       setUsageEvents(current => [{
-        id: Date.now(), at: new Date().toISOString(), mode: teamSettings.mode,
+        id: Date.now(), at: new Date().toISOString(), mode: workflowSettings.mode,
         intensity: teamSettings.intensity, agents: actualAgents,
         requests: data.usage?.requests ?? null, neurons: data.usage?.neurons ?? null,
         task: value.slice(0, 160)
@@ -1071,11 +1075,15 @@ function App() {
             <div className="chat-page-heading"><div><div className="eyebrow"><MessageCircle size={14}/> ЛИЧНЫЙ ДИАЛОГ</div><h1>Чат с ИИ</h1><p>{sessionRole === 'owner' ? 'Общение, анализ проекта и работа с GitHub через Gemini' : 'Личный диалог с командой ИИ'}</p></div><div className="chat-agent-indicator"><span className="working-pulse"/>{teamSettings.agents.gemini ? 'Gemini · основной агент' : teamSettings.agents.qwen ? 'Qwen · основной агент' : 'Активный агент'}</div></div>
             <div className="chat-thread" ref={chatThreadRef} aria-live="polite">
               {chatMessages.length === 0 && <div className="chat-empty"><div className="chat-empty-orb"><BrainCircuit size={25}/></div><strong>С чего начнём?</strong><span>Напишите сообщение — ИИ ответит прямо здесь.</span></div>}
-              {chatMessages.map((item,index) => <div key={index} className={'chat-message ' + item.role}><span>{item.role === 'user' ? 'Вы' : item.agent || 'AI Studio'}</span><p>{item.content || (item.role === 'assistant' ? <span className="typing-dots"><i/><i/><i/></span> : '')}</p></div>)}
+              {chatMessages.map((item,index) => <div key={index} className={'chat-message ' + item.role}><span>{item.role === 'user' ? 'Вы' : item.agent || 'AI Studio'}</span><p>{item.content || (item.role === 'assistant' ? <span className="typing-dots"><i/><i/><i/></span> : '')}</p>
+                {sessionRole === 'owner' && item.role === 'assistant' && item.content && chatMessages[index - 1]?.role === 'user' &&
+                  <button className="subtle-button chat-handoff" type="button" disabled={isSubmitting}
+                    onClick={() => prepareTeamTask(index)}><Users size={15}/> Передать команде</button>}
+              </div>)}
               {(chatLoading || chatStatus) && <div className={'chat-working ' + (chatLoading ? '' : chatStatus.startsWith('Не удалось') ? 'error' : 'complete')} role="status"><span className={chatLoading ? 'working-pulse' : chatStatus.startsWith('Не удалось') ? 'working-error' : 'working-check'}>{chatLoading ? '' : chatStatus.startsWith('Не удалось') ? '!' : '✓'}</span><span>{chatStatus || 'Модель готовит ответ…'}</span></div>}
             </div>
             {chatGithubResult && <div className="workspace-notice chat-github-result"><strong>Изменения подготовлены в GitHub · PR #{chatGithubResult.number}</strong><a href={chatGithubResult.url} target="_blank" rel="noreferrer">Открыть Pull Request ↗</a><small>Изменения находятся в отдельной ветке и не попали в main.</small></div>}
-            <form onSubmit={submitTask} className="chat-composer chatgpt-composer">
+            <form onSubmit={event => submitTask(event, 'chat')} className="chat-composer chatgpt-composer">
               <textarea value={task} onChange={e => setTask(e.target.value)} placeholder="Напишите сообщение…" rows={1}/>
               <button className="chat-send-button" type="submit" aria-label="Отправить сообщение" disabled={!task.trim() || chatLoading}>{chatLoading ? <span className="chat-send-spinner"/> : <Send size={17}/>}</button>
             </form>
@@ -1196,10 +1204,11 @@ function App() {
 
           <section className="task-panel">
             <div className="task-panel-heading"><div className="task-icon"><Command size={18} /></div><div><h2>Новая задача</h2><p>Опишите, что нужно создать или улучшить</p></div></div>
-            <form onSubmit={submitTask}>
+            <form onSubmit={event => submitTask(event, 'team')}>
               <label className="task-project-select">Проект <select value={selectedProjectId} onChange={event => setSelectedProjectId(event.target.value)}><option value="">Без проекта</option>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
               <textarea value={task} onChange={e => setTask(e.target.value)} placeholder="Например: создай Telegram-бота для записи клиентов, продумай архитектуру, напиши код и проверь его..." rows={3} />
-              <div className="composer-footer"><div className="composer-hint"><Sparkles size={14} /> Интенсивность {teamSettings.intensity}% · активные агенты по настройкам</div><button className="primary-button" type="submit" disabled={!task.trim() || isSubmitting}>{isSubmitting ? 'Команда работает…' : 'Запустить команду'} <Send size={15} /></button></div>
+              {task.trim().length > 6000 && <p className="task-error" role="alert">Сократите текст до 6000 символов. Сейчас {task.trim().length}.</p>}
+              <div className="composer-footer"><div className="composer-hint"><Sparkles size={14} /> Интенсивность {teamSettings.intensity}% · активные агенты по настройкам</div><button className="primary-button" type="submit" disabled={!task.trim() || task.trim().length > 6000 || isSubmitting}>{isSubmitting ? 'Команда работает…' : 'Запустить команду'} <Send size={15} /></button></div>
             </form>
             {isSubmitting && <div className="task-progress" role="status" aria-live="polite"><span className="working-pulse"/><div><strong>Команда работает над задачей</strong><span>{reviewStatus || 'Агенты анализируют запрос и готовят результат…'}</span></div></div>}
             {taskError && <div className="task-error" role="alert">{taskError}</div>}

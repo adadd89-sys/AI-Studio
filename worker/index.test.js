@@ -1048,6 +1048,8 @@ describe("AI Studio Worker", () => {
           return new Response(JSON.stringify({ error: { message: "Model overloaded" } }), { status: 503 });
         }
         const prompt = JSON.parse(options.body).contents?.[0]?.parts?.[0]?.text || "";
+        assert.ok(prompt.includes('"assignments":[{"agent":"qwen"'));
+        assert.ok(!prompt.includes('qwen|north'));
         if (prompt.includes("Ты исправляешь только распределение задач")) assignmentRepairPrompts.push(prompt);
         const responseData = prompt.includes("Ты исправляешь только распределение задач")
           ? { assignments: [
